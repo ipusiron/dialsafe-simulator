@@ -198,15 +198,22 @@
   }
 
   // 問題番号で練習する（同じ番号なら同じ番号カードと初期状態）
+  function setPracticeError(invalid) {
+    const field = $('practice-seed');
+    field.setAttribute('aria-invalid', String(invalid));
+    if (invalid) field.setAttribute('aria-describedby', 'practice-alert');
+    else field.removeAttribute('aria-describedby');
+    $('practice-alert').hidden = !invalid;
+    $('practice-alert').textContent = invalid ? t('practice.badSeed') : '';
+  }
+
   function loadPractice(raw) {
+    if (app.demo) return;
     const text = String(raw ?? '').trim();
     const seed = /^[0-9]+$/.test(text) ? Number(text) : NaN;
     const ok = seed >= 1 && seed <= C.PRACTICE_MAX_SEED;
-    $('practice-seed').setAttribute('aria-invalid', String(!ok));
-    $('practice-alert').hidden = ok;
-    $('practice-alert').textContent = ok ? '' : t('practice.badSeed');
+    setPracticeError(!ok);
     if (!ok) return;
-    stopDemo(true);
     lock = C.makeLock(C.practiceFromSeed(seed).numbers);
     app.practice = true;
     app.seed = seed;
@@ -219,11 +226,12 @@
   const startPractice = () => loadPractice(Math.floor(rand() * C.PRACTICE_MAX_SEED) + 1);
 
   function backToDefault() {
-    stopDemo(true);
+    if (app.demo) return;
     lock = C.makeLock();
     app.practice = false;
     app.seed = null;
     $('practice-seed').value = '';
+    setPracticeError(false);
     resetModel();
     render();
     toast(t('practice.back'));
@@ -259,7 +267,7 @@
   function renderGuide() {
     const g = app.guide;
     $('guide-card-title').textContent = app.practice ? t('guide.cardPractice', { n: app.seed }) : t('guide.card');
-    $('practice-default').disabled = !app.practice;
+    $('practice-default').disabled = Boolean(app.demo) || !app.practice;
     const list = $('guide-steps');
     list.replaceChildren();
     const active = !['start', 'wrongStart', 'restart'].includes(g.status);
@@ -520,8 +528,8 @@
   function setDemoRunning(running) {
     const id = running ? app.demo.id : null;
     for (const b of document.querySelectorAll('.demo-btn')) b.classList.toggle('running', Number(b.dataset.demo) === id);
-    for (const id2 of ['turn-left', 'turn-right', 'turn-key', 'close-door', 'practice-new', 'practice-load', 'review-replay']) $(id2).disabled = running;
-    $('practice-default').disabled = running || !app.practice;
+    const controls = ['turn-left', 'turn-right', 'turn-key', 'close-door', 'practice-new', 'practice-load', 'practice-seed', 'review-replay'];
+    for (const id2 of controls) $(id2).disabled = running;
     $('demo-stop').disabled = !running;
   }
 
@@ -728,6 +736,7 @@
   // ===== 言語を切り替えたあとの描き直し =====
   function renderAll() {
     I18n.applyStaticText();
+    if (!$('practice-alert').hidden) setPracticeError(true);
     $('toast').hidden = true;
     $('toast').textContent = '';
     globalThis.DialTheme.refresh($('btn-theme'));
@@ -755,6 +764,7 @@
     $('close-door').addEventListener('click', closeDoor);
     $('practice-new').addEventListener('click', startPractice);
     $('practice-load').addEventListener('click', () => loadPractice($('practice-seed').value));
+    $('practice-seed').addEventListener('input', () => setPracticeError(false));
     $('practice-seed').addEventListener('keydown', (e) => {
       if (e.key === 'Enter') loadPractice($('practice-seed').value);
     });

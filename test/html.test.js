@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import vm from 'node:vm';
 import { read, load, core } from './load.js';
 
 const html = read('index.html');
@@ -8,6 +9,77 @@ const { MESSAGES, t } = load('js/messages.js').DialMessages;
 const { parseVars } = load('js/i18n.js').DialI18n;
 const C = core();
 const SCRIPTS = ['js/script.js', 'js/dial-core.js', 'js/messages.js', 'js/i18n.js', 'js/theme.js', 'js/theme-init.js'];
+
+// 図と模型はダミーにして、問題番号のイベントとガイドの再描画を確かめる。
+function practiceUI() {
+  const nodes = new Map();
+  const node = (id) => {
+    if (!nodes.has(id)) nodes.set(id, {
+      hidden: true, classList: { toggle() {} }, replaceChildren() {},
+      setAttribute(key, value) { this[key] = value; },
+      removeAttribute(key) { delete this[key]; },
+      addEventListener(event, handler) { this[event] = handler; }
+    });
+    return nodes.get(id);
+  };
+  const ui = {
+    document: { getElementById: node, querySelectorAll: () => [], documentElement: { dataset: {} },
+      addEventListener(event, handler) { this[event] = handler; } },
+    window: {}, DialTheme: { refresh() {} },
+    DialI18n: { lang: 'ja', init() {}, applyStaticText() {}, set(lang) { this.lang = lang; } },
+    DialMessages: { t: (key) => ui.DialI18n.lang + key },
+    DialCore: { makeLock() {}, createState() {}, createGuide: () => ({}), PROCEDURE: [], PRACTICE_MAX_SEED: 999999, practiceFromSeed: () => ({}) }
+  };
+  const init = "  document.addEventListener('DOMContentLoaded'";
+  vm.runInNewContext(read('js/script.js').replace(init, [
+    'initTabs = buildDial = buildWheels = buildLockView = initHold = initDrag = resetModel = renderLog = toast = () => {};',
+    'guideMessage = () => ({}); render = renderGuide;',
+    'globalThis.app = app; globalThis.setDemoRunning = setDemoRunning;', init
+  ].join('\n')), ui);
+  ui.document.DOMContentLoaded();
+  return { node, ui };
+}
+
+test('問題番号のエラーは現在の言語で表示し、編集・既定に戻す操作で解除する', () => {
+  const { node } = practiceUI();
+  const field = node('practice-seed'), alert = node('practice-alert');
+  field.value = '0';
+  field.keydown({ key: 'Enter' });
+  assert.equal(field['aria-invalid'], 'true');
+  assert.equal(field['aria-describedby'], 'practice-alert');
+  assert.equal(alert.textContent, 'japractice.badSeed');
+  node('btn-lang').click();
+  assert.equal(alert.textContent, 'enpractice.badSeed');
+  field.value = '7';
+  field.input();
+  assert.ok(alert.hidden && !field['aria-describedby']);
+  node('practice-load').click();
+  field.value = '0';
+  node('practice-load').click();
+  node('practice-default').click();
+  assert.equal(field['aria-invalid'], 'false');
+  assert.ok(alert.hidden && !alert.textContent && !field.value);
+});
+
+test('自動実演中はガイドの再描画後も問題を切り替えられず、停止すると操作が戻る', () => {
+  const { node, ui } = practiceUI();
+  const field = node('practice-seed');
+  field.value = '7';
+  node('practice-load').click();
+  for (const running of [true, false]) {
+    ui.app.demo = running ? { id: 1 } : null;
+    ui.setDemoRunning(running);
+    node('btn-lang').click();
+    for (const id of ['practice-seed', 'practice-default', 'practice-new', 'practice-load']) assert.equal(node(id).disabled, running);
+    if (running) {
+      field.value = '9';
+      field.keydown({ key: 'Enter' });
+      assert.equal(ui.app.seed, 7);
+      node('practice-default').click();
+      assert.equal(ui.app.seed, 7);
+    }
+  }
+});
 
 test('CSP はスクリプト・スタイルを同じ場所のファイルだけに限り、unsafe-inline と外部の通信を許さない', () => {
   const csp = html.match(/http-equiv="Content-Security-Policy"\s+content="([^"]+)"/)[1];
